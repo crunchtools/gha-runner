@@ -45,6 +45,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130).
 - **Jobs get a `HOME`.** `gha-runner.service` runs as root with no `User=`, so
   systemd set no `HOME`, and `sdlc`'s launcher (`set -u`) died on
   `HOME: unbound variable`. The unit sets `HOME=/root`; the smoke test checks it.
