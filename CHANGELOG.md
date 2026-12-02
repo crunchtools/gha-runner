@@ -34,6 +34,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A per-job wall-clock cap on the runner VMs** (a2192). One hung job held
+  Exedore's only slot for 2h20m and every self-hosted check queued behind it.
+  `gha-runner-vm` now times each job from the runner's `Running job:` line on
+  the serial console; past `GHA_JOB_MAX_MINUTES` (90) it kills the VM, logs
+  `gha-runner-vm: job cap exceeded` at err priority for Nagios, and the unit
+  restarts into a fresh VM. Idle runners have no cap.
+
 - `gha-runner-vm-promote sha256:<digest>`: the one command that swaps the VM
   image pin and starts the disk rebuild, digest-only so it can run unattended.
   While a disk build is already running, or another promote holds its lock,
@@ -44,6 +51,10 @@ All notable changes to this project are documented here. The format follows
   unique name.
 
 ### Fixed
+
+- A runner VM's overlay disk and JIT config file now go when its job ends
+  (a2192). `launch()`'s EXIT trap replaced the one that removed them, so each
+  slot kept a multi-GB qcow2 until its next start.
 
 - `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130).
 - **Jobs get a `HOME`.** `gha-runner.service` runs as root with no `User=`, so

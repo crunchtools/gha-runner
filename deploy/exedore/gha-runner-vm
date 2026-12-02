@@ -17,6 +17,11 @@
 # the host's network, so the uid the fence matches is still the slot's.
 set -euo pipefail
 CACHE=/var/mnt/onsite/gha-runner-cache
+# What the EXIT trap removes. Nothing in the qemu container; the host run
+# below redefines it. launch() sets its own EXIT trap, which replaces the
+# host's, so it calls this too (a2192: overlays and JIT files had outlived
+# their jobs).
+cleanup() { :; }
 
 # launch N -- virtiofsd, then qemu as the slot's uid; on the host or in the
 # qemu container (gha-runner-vm --launch N).
@@ -25,7 +30,7 @@ launch() {
   /usr/libexec/virtiofsd --socket-path="$run/images.sock" --socket-group="ghvm$n" \
     --shared-dir="$CACHE/vm-images" --readonly --sandbox=namespace --cache=auto &
   VFS=$!
-  trap 'kill "$VFS" 2>/dev/null' EXIT
+  trap 'kill "$VFS" 2>/dev/null; cleanup' EXIT
   for _ in $(seq 50); do [ -S "$run/images.sock" ] && break; sleep 0.1; done
   # 8 GiB ceiling; free page reporting returns what the guest frees, so five
   # ceilings can exceed the host's RAM (overcommit, backed by zram). The memfd
@@ -44,6 +49,30 @@ launch() {
 }
 if [ "${1:-}" = --launch ]; then launch "${2:?}"; exit; fi
 
+# watch -- the per-job wall-clock cap (a2192). The runner prints "Running job:
+# <name>" on the VM's serial console when it takes a job; from then the job has
+# GHA_JOB_MAX_MINUTES. Past that the VM is stuck, not slow: kill qemu (the
+# slot's uid runs nothing else), this script exits non-zero and Restart=always
+# boots a fresh VM. The err-priority line reaches gloval's syslog, where Nagios
+# (GHA Runner Job Cap) alerts on it. An idle runner has no cap: waiting for a
+# job is not a hang. Polls, so it ends by itself once this script has exited.
+watch() {
+  local max=${GHA_JOB_MAX_MINUTES:-90} job='' start=''
+  while kill -0 "$$" 2>/dev/null; do
+    if [ -z "$start" ]; then
+      if job=$(grep -a -m1 -o 'Running job: .*' "$RUN/console" 2>/dev/null); then
+        start=$(date +%s) job=$(printf %s "$job" | tr -cd '\40-\176')
+        echo "gha-runner-vm: slot $N took job '${job#Running job: }'; cap ${max}m" >&2
+      fi
+    elif [ $(( $(date +%s) - start )) -ge $((max * 60)) ]; then
+      echo "<3>gha-runner-vm: job cap exceeded: slot $N ran '${job#Running job: }' past ${max}m; killed its VM" >&2
+      pkill -KILL -u "$VMUID" || true
+      return
+    fi
+    sleep 5
+  done
+}
+
 N=${1:?usage: gha-runner-vm N}
 # systemd cannot read an EnvironmentFile under /srv (var_t), so source it here.
 set -a; . /srv/gha-runner/config/gha-runner-vm.env; set +a
@@ -56,13 +85,16 @@ NAME=gha-runner$N-$(date +%s)
 [ -r "$BASE" ] || { echo "gha-runner-vm: no base disk at $BASE (run gha-runner-vm-disk)" >&2; exit 2; }
 rm -rf "$RUN" "$DISK"
 install -d -m 0770 -o root -g "$VMUID" "$RUN"
-trap 'rm -rf "$RUN" "$DISK"' EXIT
+cleanup() { rm -rf "$RUN" "$DISK"; }
+trap cleanup EXIT
 
 umask 077
 printf 'io.systemd.credential:gha.jitconfig=%s' "$(bash /srv/gha-runner/bin/gha-runner-vm-mint "$NAME")" > "$RUN/jit"
 chgrp "$VMUID" "$RUN/jit"; chmod 0640 "$RUN/jit"
 printf 'io.systemd.credential:system.hostname=gha-runner%s' "$N" > "$RUN/hostname"
 chgrp "$VMUID" "$RUN/hostname"; chmod 0640 "$RUN/hostname"
+
+watch &
 
 if [ -x /usr/libexec/qemu-kvm ]; then
   qemu-img create -q -f qcow2 -b "$BASE" -F qcow2 "$DISK"

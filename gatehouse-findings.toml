@@ -8,3 +8,11 @@ file = "deploy/exedore/gha-images-warm"
 evidence = "podman unshare chmod -R a+rX \"$STORE\""
 status = "not-a-bug"
 reason = "An hourly background oneshot off every job's path: the whole warm, chmod included, takes about 30s on a ~4G store, and the store is off on every runner (a276). Narrowing it to metadata and lock files is not worth a second path that can miss one."
+
+[[findings]]
+agent = "performance"
+category = "performance"
+file = "deploy/exedore/gha-runner-vm"
+evidence = "if job=$(grep -a -m1 -o 'Running job: .*' \"$RUN/console\" 2>/dev/null); then"
+status = "not-a-bug"
+reason = "An idle runner's console holds the boot log and the runner's listening lines, then nothing until a job arrives; it does not grow while waiting, and grep -m1 stops at the first match. The scan is tens of KB every 5s, and the console is rebuilt from nothing for every VM (deleted on the way in, and on the way out since a2192 fixed launch()'s trap)."
