@@ -44,6 +44,30 @@ launch() {
 }
 if [ "${1:-}" = --launch ]; then launch "${2:?}"; exit; fi
 
+# watch -- the per-job wall-clock cap (a2192). The runner prints "Running job:
+# <name>" on the VM's serial console when it takes a job; from then the job has
+# GHA_JOB_MAX_MINUTES. Past that the VM is stuck, not slow: kill qemu (the
+# slot's uid runs nothing else), this script exits non-zero and Restart=always
+# boots a fresh VM. The err-priority line reaches gloval's syslog, where Nagios
+# (GHA Runner Job Cap) alerts on it. An idle runner has no cap: waiting for a
+# job is not a hang. Polls, so it ends by itself once this script has exited.
+watch() {
+  local max=${GHA_JOB_MAX_MINUTES:-90} job='' start=''
+  while kill -0 "$$" 2>/dev/null; do
+    if [ -z "$start" ]; then
+      if job=$(grep -a -m1 -o 'Running job: .*' "$RUN/console" 2>/dev/null); then
+        start=$(date +%s) job=$(printf %s "$job" | tr -cd '\40-\176')
+        echo "gha-runner-vm: slot $N took job '${job#Running job: }'; cap ${max}m" >&2
+      fi
+    elif [ $(( $(date +%s) - start )) -ge $((max * 60)) ]; then
+      echo "<3>gha-runner-vm: job cap exceeded: slot $N ran '${job#Running job: }' past ${max}m; killed its VM" >&2
+      pkill -KILL -u "$VMUID" || true
+      return
+    fi
+    sleep 5
+  done
+}
+
 N=${1:?usage: gha-runner-vm N}
 # systemd cannot read an EnvironmentFile under /srv (var_t), so source it here.
 set -a; . /srv/gha-runner/config/gha-runner-vm.env; set +a
@@ -63,6 +87,8 @@ printf 'io.systemd.credential:gha.jitconfig=%s' "$(bash /srv/gha-runner/bin/gha-
 chgrp "$VMUID" "$RUN/jit"; chmod 0640 "$RUN/jit"
 printf 'io.systemd.credential:system.hostname=gha-runner%s' "$N" > "$RUN/hostname"
 chgrp "$VMUID" "$RUN/hostname"; chmod 0640 "$RUN/hostname"
+
+watch &
 
 if [ -x /usr/libexec/qemu-kvm ]; then
   qemu-img create -q -f qcow2 -b "$BASE" -F qcow2 "$DISK"

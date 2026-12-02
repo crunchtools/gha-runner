@@ -5,7 +5,7 @@ repo-kinds = ["container-image"]
 
 # The repo's own tests, which ran as three workflows before the fleet ci.yml.
 [tool.sdlc.ci]
-checks = ["deploy-units", "runner-prune", "images-warm", "vm-promote", "vm-disk", "grype-expiry"]
+checks = ["deploy-units", "runner-prune", "images-warm", "vm-promote", "vm-disk", "vm-watch", "grype-expiry"]
 # The Containerfile needs RHSM secrets that `sdlc ci` is not given. The image
 # job builds it with them and runs bootc-lint and container-scan on that build.
 skip = ["container-build", "bootc-lint", "container-scan"]
@@ -36,6 +36,11 @@ argv = ["bash", "scripts/gha-runner-vm-promote-test.sh"]
 [tool.sdlc.ci.vm-disk]
 kind = "command"
 argv = ["bash", "scripts/gha-runner-vm-disk-test.sh"]
+
+# gha-runner-vm's per-job wall-clock cap: kill past it, leave idle runners be.
+[tool.sdlc.ci.vm-watch]
+kind = "command"
+argv = ["bash", "scripts/gha-runner-vm-watch-test.sh"]
 
 # No grype ignore past its EXPIRES date. PyYAML comes from PyPI, by hash.
 [tool.sdlc.ci.grype-expiry]

@@ -33,7 +33,7 @@ GitHub-hosted runner: the VM's root podman (its socket is the job's
 |---|---|
 | Units | `gha-runner@.service`, `gha-runner-vm-disk.service`, `gha-runner-vm-store.{service,timer}` |
 | Scripts | `/srv/gha-runner/bin/gha-runner-vm{,-mint,-disk,-store,-promote}` |
-| Env (no secrets) | `/srv/gha-runner/config/gha-runner-vm.env`: labels and the VM image pin |
+| Env (no secrets) | `/srv/gha-runner/config/gha-runner-vm.env`: labels, the VM image pin and the job cap |
 | Users | `/etc/sysusers.d/gha-runner-vm.conf`: `ghvmN` uid 2150+N, in `kvm`, inside the egress fence |
 | Base disk | `/var/mnt/onsite/gha-runner-cache/vm/base.qcow2`, built by bootc-image-builder from `GHA_VM_IMAGE`; each job gets a qcow2 overlay, deleted after |
 | Image store | `/var/mnt/onsite/gha-runner-cache/vm-images`, rootful, from `shared-images.list`; virtiofs tag `images`, read-only, an additional image store in the VM |
@@ -61,8 +61,16 @@ to roll back, promote the old digest (it is in the backup).
   memory it is not using, and zram absorbs the rest. Public repos run on
   GitHub's runners (the runner variables are private-only), so these two
   slots serve private repos.
-- No per-job caps (no `SDLC_CPUS`/`SDLC_MEMORY`), by decision: the slice is the
-  only limit. Under saturation the OOM killer acts inside the slice and kills a
+- Time: a job gets `GHA_JOB_MAX_MINUTES` (90) of wall clock from the moment
+  the runner prints `Running job:` on the VM's serial console (a2192). Past
+  it, `gha-runner-vm` kills the slot's qemu, logs `gha-runner-vm: job cap
+  exceeded` at err priority, and the unit restarts into a fresh VM; the job
+  fails on GitHub. Nagios on gloval (GHA Runner Job Cap) reads that line from
+  Exedore's syslog. `journalctl -u 'gha-runner@*' -g 'job cap'` names the slot
+  and job. A runner waiting for a job has no cap, and a VM that hangs before
+  its runner takes a job is not caught by this.
+- No per-job CPU or memory caps (no `SDLC_CPUS`/`SDLC_MEMORY`), by decision:
+  the slice is the only limit. Under saturation the OOM killer acts inside the slice and kills a
   job, never a seat.
 - Disk: the image's size is the cap. `df -h /var/mnt/onsite/gha-runner-cache`
   shows 400G no matter what the backup volume holds (200G until a315 filled
