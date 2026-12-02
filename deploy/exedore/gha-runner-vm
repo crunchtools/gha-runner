@@ -17,6 +17,11 @@
 # the host's network, so the uid the fence matches is still the slot's.
 set -euo pipefail
 CACHE=/var/mnt/onsite/gha-runner-cache
+# What the EXIT trap removes. Nothing in the qemu container; the host run
+# below redefines it. launch() sets its own EXIT trap, which replaces the
+# host's, so it calls this too (a2192: overlays and JIT files had outlived
+# their jobs).
+cleanup() { :; }
 
 # launch N -- virtiofsd, then qemu as the slot's uid; on the host or in the
 # qemu container (gha-runner-vm --launch N).
@@ -25,7 +30,7 @@ launch() {
   /usr/libexec/virtiofsd --socket-path="$run/images.sock" --socket-group="ghvm$n" \
     --shared-dir="$CACHE/vm-images" --readonly --sandbox=namespace --cache=auto &
   VFS=$!
-  trap 'kill "$VFS" 2>/dev/null' EXIT
+  trap 'kill "$VFS" 2>/dev/null; cleanup' EXIT
   for _ in $(seq 50); do [ -S "$run/images.sock" ] && break; sleep 0.1; done
   # 8 GiB ceiling; free page reporting returns what the guest frees, so five
   # ceilings can exceed the host's RAM (overcommit, backed by zram). The memfd
@@ -80,7 +85,8 @@ NAME=gha-runner$N-$(date +%s)
 [ -r "$BASE" ] || { echo "gha-runner-vm: no base disk at $BASE (run gha-runner-vm-disk)" >&2; exit 2; }
 rm -rf "$RUN" "$DISK"
 install -d -m 0770 -o root -g "$VMUID" "$RUN"
-trap 'rm -rf "$RUN" "$DISK"' EXIT
+cleanup() { rm -rf "$RUN" "$DISK"; }
+trap cleanup EXIT
 
 umask 077
 printf 'io.systemd.credential:gha.jitconfig=%s' "$(bash /srv/gha-runner/bin/gha-runner-vm-mint "$NAME")" > "$RUN/jit"

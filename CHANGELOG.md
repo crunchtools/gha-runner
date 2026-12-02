@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A runner VM's overlay disk and JIT config file now go when its job ends
+  (a2192). `launch()`'s EXIT trap replaced the one that removed them, so each
+  slot kept a multi-GB qcow2 until its next start.
+
 - `.sdlc/bin/sdlc` is sdlc's current bootstrap again: cosign comes from Red Hat's hardened image on registry.access.redhat.com, never ghcr.io (a2130).
 - **Jobs get a `HOME`.** `gha-runner.service` runs as root with no `User=`, so
   systemd set no `HOME`, and `sdlc`'s launcher (`set -u`) died on
