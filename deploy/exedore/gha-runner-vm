@@ -54,15 +54,25 @@ if [ "${1:-}" = --launch ]; then launch "${2:?}"; exit; fi
 # GHA_JOB_MAX_MINUTES. Past that the VM is stuck, not slow: kill qemu (the
 # slot's uid runs nothing else), this script exits non-zero and Restart=always
 # boots a fresh VM. The err-priority line reaches gloval's syslog, where Nagios
-# (GHA Runner Job Cap) alerts on it. An idle runner has no cap: waiting for a
-# job is not a hang. Polls, so it ends by itself once this script has exited.
+# (GHA Runner Job Cap) alerts on it.
+#
+# The idle watchdog (a2211): a VM whose runner has taken no job
+# GHA_IDLE_MAX_MINUTES after the slot started is killed the same way. On 2 Dec
+# a VM sat up for 12h with a job queued and no runner taking it. The kill
+# also hits a runner that was merely idle; that costs one fresh VM, so it logs
+# at warning, not err. Polls, so it ends by itself once this script has exited.
 watch() {
-  local max=${GHA_JOB_MAX_MINUTES:-90} job='' start=''
+  local max=${GHA_JOB_MAX_MINUTES:-90} idle=${GHA_IDLE_MAX_MINUTES:-120} job='' start='' up
+  up=$(date +%s)
   while kill -0 "$$" 2>/dev/null; do
     if [ -z "$start" ]; then
       if job=$(grep -a -m1 -o 'Running job: .*' "$RUN/console" 2>/dev/null); then
         start=$(date +%s) job=$(printf %s "$job" | tr -cd '\40-\176')
         echo "gha-runner-vm: slot $N took job '${job#Running job: }'; cap ${max}m" >&2
+      elif [ $(( $(date +%s) - up )) -ge $((idle * 60)) ]; then
+        echo "<4>gha-runner-vm: idle watchdog: slot $N took no job in ${idle}m; killed its VM" >&2
+        pkill -KILL -u "$VMUID" || true
+        return
       fi
     elif [ $(( $(date +%s) - start )) -ge $((max * 60)) ]; then
       echo "<3>gha-runner-vm: job cap exceeded: slot $N ran '${job#Running job: }' past ${max}m; killed its VM" >&2

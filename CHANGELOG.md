@@ -20,7 +20,7 @@ All notable changes to this project are documented here. The format follows
   then its assertions are not a gate. The `UPGRADE_STAMP` build argument is
   gone; the weekly rebuild relies on an uncached runner to re-run `dnf update`.
 - Exedore runs two runner VMs at 16 GiB each (`GHA_VM_MEMORY`), GitHub's
-  standard runner size, instead of five at 8 GiB; the slice allows 26G/30G.
+  standard runner size, instead of five at 8 GiB; the slice allows 18G/20G (a2211).
   Public repos run on GitHub's runners, so these serve private repos.
 - **Breaking: the runner is a RHEL bootc VM image** (RT #1664). The
   Containerfile now builds `quay.io/crunchtools/gha-runner` on
@@ -33,6 +33,16 @@ All notable changes to this project are documented here. The format follows
   `scripts/vm-smoke-test.sh`) and signs it.
 
 ### Added
+
+- **An idle watchdog on the runner VMs** (a2211). On 2 Dec Exedore's only
+  runner VM sat up for 12h, twice, while a job queued and no runner took it.
+  `gha-runner-vm` now kills and restarts a slot whose runner has taken no job
+  `GHA_IDLE_MAX_MINUTES` (120) after it started, and logs
+  `gha-runner-vm: idle watchdog` at warning.
+- **A second runner on Exedore** (a2211). `gha-runner@2` runs again, with its
+  own run directory and overlay disk, so two jobs run at once. The slice cap
+  drops to `MemoryHigh=18G`/`MemoryMax=20G`, below the host's 28.7G, so two
+  VMs can no longer swap the seats; at worst the OOM killer takes a job.
 
 - **A per-job wall-clock cap on the runner VMs** (a2192). One hung job held
   Exedore's only slot for 2h20m and every self-hosted check queued behind it.
