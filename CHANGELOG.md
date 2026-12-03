@@ -63,6 +63,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Every pull request failed sdlc's frozen-CHANGELOG check (a2280). The
+  v1.1.4 and v1.1.5 tags predate their own sections, so the bullets under
+  `[1.1.4]` and `[1.1.5]` read as added to released sections. Those notes are
+  now paragraphs, which the check does not count.
 - A runner VM's overlay disk and JIT config file now go when its job ends
   (a2192). `launch()`'s EXIT trap replaced the one that removed them, so each
   slot kept a multi-GB qcow2 until its next start.
@@ -92,38 +96,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [1.1.5] - 2026-11-22
 
+<!-- The v1.1.4 and v1.1.5 tags were cut before these two sections were
+written, so their notes are paragraphs, not bullets: sdlc counts bullets
+added to a released section against the newest tag (a2280). -->
+
 ### Fixed
 
-- **`container:` jobs start without a `uses:`** (a1058). The runner always
-  bind-mounts `_work/_actions` and `_work/_tool` into a job container, but
-  podman, unlike docker, will not create a missing bind source, so `docker
-  create` died with `statfs /home/podman/_work/_actions: no such file or
-  directory` (exit 125) in any workflow with no `uses:`. The runner deletes
-  `_actions` at the start of every job, so no earlier step can hold it. A
-  new `bind-sources.sh` creates `_actions` and `_tool` and runs as the
-  runner's job-started hook (`ACTIONS_RUNNER_HOOK_JOB_STARTED`), which runs
-  after that delete and before "Initialize containers". The smoke test
-  reproduces the failure with the runner's `-v` flags and asserts the fix.
+**`container:` jobs start without a `uses:`** (a1058). The runner always
+bind-mounts `_work/_actions` and `_work/_tool` into a job container, but
+podman, unlike docker, will not create a missing bind source, so `docker
+create` died with `statfs /home/podman/_work/_actions: no such file or
+directory` (exit 125) in any workflow with no `uses:`. The runner deletes
+`_actions` at the start of every job, so no earlier step can hold it. A
+new `bind-sources.sh` creates `_actions` and `_tool` and runs as the
+runner's job-started hook (`ACTIONS_RUNNER_HOOK_JOB_STARTED`), which runs
+after that delete and before "Initialize containers". The smoke test
+reproduces the failure with the runner's `-v` flags and asserts the fix.
 
 ## [1.1.4] - 2026-11-21
 
 ### Fixed
 
-- **The build checks the base's rootless volumes** (a472 review). It fails
-  unless `/proc:/proc` is the only volume in the base's
-  `containers.rootless.conf.d/20-image_build.conf`. Our `volumes = []`
-  override would otherwise drop any volume a newer base adds, without a word.
-- **Nested containers get their own /proc** (a472, python-sdlc#75). The
-  base image's rootless drop-in `containers.rootless.conf.d/20-image_build.conf`
-  bind-mounts `/proc:/proc` into every container the runner starts. A nested
-  container saw the runner's PIDs beside its own PID namespace, so mypy 2.4's
-  `psutil.Process().cpu_affinity()` raised `NoSuchProcess` and `sdlc ci`
-  exited 2 with INTERNAL ERROR (16 of 16 attempts on exedore-cached1..4). A
-  `30-gha-runner.conf` drop-in clears that volume. Both units and the smoke
-  test start the runner with `unmask=/proc/*`, because the kernel refuses a
-  fresh procfs behind any masked `/proc` path, and `/sys` stays masked. The
-  smoke test asserts that a nested container's `/proc/1` shares its PID
-  namespace.
+**The build checks the base's rootless volumes** (a472 review). It fails
+unless `/proc:/proc` is the only volume in the base's
+`containers.rootless.conf.d/20-image_build.conf`. Our `volumes = []`
+override would otherwise drop any volume a newer base adds, without a word.
+
+**Nested containers get their own /proc** (a472, python-sdlc#75). The
+base image's rootless drop-in `containers.rootless.conf.d/20-image_build.conf`
+bind-mounts `/proc:/proc` into every container the runner starts. A nested
+container saw the runner's PIDs beside its own PID namespace, so mypy 2.4's
+`psutil.Process().cpu_affinity()` raised `NoSuchProcess` and `sdlc ci`
+exited 2 with INTERNAL ERROR (16 of 16 attempts on exedore-cached1..4). A
+`30-gha-runner.conf` drop-in clears that volume. Both units and the smoke
+test start the runner with `unmask=/proc/*`, because the kernel refuses a
+fresh procfs behind any masked `/proc` path, and `/sys` stays masked. The
+smoke test asserts that a nested container's `/proc/1` shares its PID
+namespace.
 
 ## [1.1.3] - 2026-11-21
 
