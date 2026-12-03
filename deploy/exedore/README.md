@@ -23,7 +23,7 @@ AppRole, so an escape from one instance reaches neither another's cache nor its 
 ## Runner VMs (RT #1664)
 
 Replaces the container runners above: two identical slots,
-`gha-runner@1..2` (VM hostnames `gha-runner1..2`, GitHub names `gha-runnerN-<timestamp>`), each running one job in a fresh RHEL bootc VM and
+`gha-runner@1..2`, of which only `gha-runner@1` runs (see Limits) (VM hostnames `gha-runner1..2`, GitHub names `gha-runnerN-<timestamp>`), each running one job in a fresh RHEL bootc VM and
 registering with both labels, so `crunchtools-cached` and
 `crunchtools-uncached` route to the same pool. Two levels, as on a
 GitHub-hosted runner: the VM's root podman (its socket is the job's
@@ -57,14 +57,15 @@ to roll back, promote the old digest (it is in the backup).
   the parent where the weight actually competes. Check it:
   `cat /sys/fs/cgroup/gha.slice/gha-runner.slice/{cpu.max,memory.max} /sys/fs/cgroup/gha.slice/cpu.weight`
   should print `1600000 100000`, `21474836480` and `50`.
-- Both slots run (a2211). Two 16 GiB VMs share the slice's 20G, which keeps
-  the runners off the four seats' ~10G of Exedore's 28.7G. A VM hands back
-  memory it is not using, so one heavy job (10-11G peak) still gets its whole
-  VM; when two collide the slice reclaims and swaps runner memory, and at worst
-  the OOM killer takes one job. The old 30G cap was above the host's RAM, which
-  is why two VMs once swapped the seats. Public repos run on
-  GitHub's runners (the runner variables are private-only), so these two
-  slots serve private repos.
+- One runner, by Scott's decision of 2026-11-27 (no RAM upgrade,
+  gha-runner#71): `gha-runner@2` is disabled and carries
+  `gha-runner@2.service.d/10-one-runner.conf` (`Restart=no`), because two
+  16 GiB VMs plus the four seats swapped Exedore's 28.7G. Don't start it to
+  clear a backlog; queued jobs wait for `gha-runner@1`. The slice's 20G (a2211)
+  holds one VM at full size (a heavy job peaks at 10-11G) and keeps the runner
+  off the seats' ~10G; the old 30G cap was above the host's RAM and bounded
+  nothing. Public repos run on GitHub's runners (the runner variables are
+  private-only), so this slot serves private repos.
 - Time: a job gets `GHA_JOB_MAX_MINUTES` (90) of wall clock from the moment
   the runner prints `Running job:` on the VM's serial console (a2192). Past
   it, `gha-runner-vm` kills the slot's qemu, logs `gha-runner-vm: job cap
