@@ -23,7 +23,7 @@ AppRole, so an escape from one instance reaches neither another's cache nor its 
 ## Runner VMs (RT #1664)
 
 Replaces the container runners above: two identical slots,
-`gha-runner@1..2` (VM hostnames `gha-runner1..2`, GitHub names `gha-runnerN-<timestamp>`), each running one job in a fresh RHEL bootc VM and
+`gha-runner@1..2`, of which only `gha-runner@1` runs (see Limits) (VM hostnames `gha-runner1..2`, GitHub names `gha-runnerN-<timestamp>`), each running one job in a fresh RHEL bootc VM and
 registering with both labels, so `crunchtools-cached` and
 `crunchtools-uncached` route to the same pool. Two levels, as on a
 GitHub-hosted runner: the VM's root podman (its socket is the job's
@@ -33,7 +33,7 @@ GitHub-hosted runner: the VM's root podman (its socket is the job's
 |---|---|
 | Units | `gha-runner@.service`, `gha-runner-vm-disk.service`, `gha-runner-vm-store.{service,timer}` |
 | Scripts | `/srv/gha-runner/bin/gha-runner-vm{,-mint,-disk,-store,-promote}` |
-| Env (no secrets) | `/srv/gha-runner/config/gha-runner-vm.env`: labels, the VM image pin and the job cap |
+| Env (no secrets) | `/srv/gha-runner/config/gha-runner-vm.env`: labels, the VM image pin, the job cap and the idle watchdog |
 | Users | `/etc/sysusers.d/gha-runner-vm.conf`: `ghvmN` uid 2150+N, in `kvm`, inside the egress fence |
 | Base disk | `/var/mnt/onsite/gha-runner-cache/vm/base.qcow2`, built by bootc-image-builder from `GHA_VM_IMAGE`; each job gets a qcow2 overlay, deleted after |
 | Image store | `/var/mnt/onsite/gha-runner-cache/vm-images`, rootful, from `shared-images.list`; virtiofs tag `images`, read-only, an additional image store in the VM |
@@ -52,23 +52,34 @@ to roll back, promote the old digest (it is in the backup).
 
 ## Limits
 
-- Slice: `CPUQuota=1600%`, `MemoryHigh=26G`, `MemoryMax=30G`; `gha.slice` has
+- Slice: `CPUQuota=1600%`, `MemoryHigh=18G`, `MemoryMax=20G`; `gha.slice` has
   `CPUWeight=50`/`IOWeight=50` against the seats' `system.slice` at 100. That is
   the parent where the weight actually competes. Check it:
   `cat /sys/fs/cgroup/gha.slice/gha-runner.slice/{cpu.max,memory.max} /sys/fs/cgroup/gha.slice/cpu.weight`
-  should print `1600000 100000`, `32212254720` and `50`.
-- Two 16 GiB VMs overcommit Exedore's 28 GiB on purpose: a VM hands back
-  memory it is not using, and zram absorbs the rest. Public repos run on
-  GitHub's runners (the runner variables are private-only), so these two
-  slots serve private repos.
+  should print `1600000 100000`, `21474836480` and `50`.
+- One runner, by Scott's decision of 2026-11-27 (no RAM upgrade,
+  gha-runner#71): `gha-runner@2` is disabled and carries
+  `gha-runner@2.service.d/10-one-runner.conf` (`Restart=no`), because two
+  16 GiB VMs plus the four seats swapped Exedore's 28.7G. Don't start it to
+  clear a backlog; queued jobs wait for `gha-runner@1`. The slice's 20G (a2211)
+  holds one VM at full size (a heavy job peaks at 10-11G) and keeps the runner
+  off the seats' ~10G; the old 30G cap was above the host's RAM and bounded
+  nothing. Public repos run on GitHub's runners (the runner variables are
+  private-only), so this slot serves private repos.
 - Time: a job gets `GHA_JOB_MAX_MINUTES` (90) of wall clock from the moment
   the runner prints `Running job:` on the VM's serial console (a2192). Past
   it, `gha-runner-vm` kills the slot's qemu, logs `gha-runner-vm: job cap
   exceeded` at err priority, and the unit restarts into a fresh VM; the job
   fails on GitHub. Nagios on gloval (GHA Runner Job Cap) reads that line from
   Exedore's syslog. `journalctl -u 'gha-runner@*' -g 'job cap'` names the slot
-  and job. A runner waiting for a job has no cap, and a VM that hangs before
-  its runner takes a job is not caught by this.
+  and job.
+- Idle: a slot whose runner has taken no job `GHA_IDLE_MAX_MINUTES` (120)
+  after it started is killed and restarted the same way (a2211). On 2 Dec a
+  VM sat up for 12h while a job queued, until a hand restart. The line is
+  `gha-runner-vm: idle watchdog: slot N took no job in 120m; killed its VM`, at
+  warning, because a quiet slot restarts this way too: it costs one fresh VM.
+  `journalctl -u 'gha-runner@*' -g 'idle watchdog'`. To test it, give one slot
+  a drop-in with `Environment=GHA_IDLE_MAX_MINUTES=3`.
 - No per-job CPU or memory caps (no `SDLC_CPUS`/`SDLC_MEMORY`), by decision:
   the slice is the only limit. Under saturation the OOM killer acts inside the slice and kills a
   job, never a seat.
