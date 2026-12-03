@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- ci.yml's `gate` job gains `id-token: write`, so sdlc's scott-rules check can ask the Ashigaru Desk whether Scott approved a fenced rule change (a2271).
 - **The `docker` client comes from Docker's static tarball** (29.10.0, pinned
   by sha256) instead of a `COPY --from` docker.io image, which the image job
   refuses once crunchtools/sdlc#287 ships (#73). Only the client is installed,
